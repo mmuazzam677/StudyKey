@@ -2,6 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
+  BookDiagnostics,
   ParsedItem,
   ParsedUnit,
   ParseResult,
@@ -51,6 +52,7 @@ const REQUEST_TIMEOUT_MS = 120_000;
 function UploadPage() {
   const [stage, setStage] = useState<"idle" | "scanning" | "choose" | "parsing" | "ready">("idle");
   const [error, setError] = useState("");
+  const [diagnostics, setDiagnostics] = useState<BookDiagnostics | null>(null);
   const [serverDown, setServerDown] = useState(false);
   const lastAttempt = useRef<{ mode: "scan" | "parse"; units: number[] } | null>(null);
   const [catalog, setCatalog] = useState<UnitListing[]>([]);
@@ -88,6 +90,7 @@ function UploadPage() {
         warnings: [],
         skippedItems: 0,
       });
+      setDiagnostics(null);
       setActiveUnit(recentUnitIndex(stored.units, progress));
       setStage("ready");
       setRestored(true);
@@ -106,6 +109,7 @@ function UploadPage() {
     const unitsToParse = unitsOverride ?? selected;
 
     setError("");
+    setDiagnostics(null);
     setServerDown(false);
     lastAttempt.current = { mode, units: unitsToParse };
     setStage(mode === "scan" ? "scanning" : "parsing");
@@ -116,6 +120,7 @@ function UploadPage() {
     if (mode === "parse") form.append("units", unitsToParse.join(","));
 
     const failServer = () => {
+      setDiagnostics(null);
       setServerDown(true);
       setError(SERVER_UNAVAILABLE);
       setStage(catalog.length > 0 ? (result ? "ready" : "choose") : "idle");
@@ -152,15 +157,20 @@ function UploadPage() {
         failServer();
         return;
       }
-      const payload = parsed as ParseResult & { error?: string };
+      const payload = parsed as ParseResult & {
+        error?: string;
+        diagnostics?: BookDiagnostics;
+      };
       if (!response.ok || payload.error) {
         const message = typeof payload.error === "string" ? payload.error.trim() : "";
         if (message && ![502, 503, 504].includes(response.status)) {
+          setDiagnostics(payload.diagnostics ?? null);
           throw new Error(message);
         }
         failServer();
         return;
       }
+      setDiagnostics(payload.diagnostics ?? null);
       const shaped =
         mode === "scan"
           ? Array.isArray(payload.catalog) && typeof payload.pages === "number"
@@ -190,6 +200,7 @@ function UploadPage() {
             warnings: [],
             skippedItems: 0,
           });
+          setDiagnostics(null);
           setActiveUnit(recentUnitIndex(stored.units, savedProgress));
           setRestored(true);
           setStage("ready");
@@ -283,8 +294,8 @@ function UploadPage() {
         </h1>
         <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-slate-600">
           StudyKey читает оглавление книги и показывает список всех её юнитов. Выберите любые из
-          них — разберутся только выбранные: упражнения по номерам вида 1.1 / 1.2 и ключи из конца
-          книги.
+          них — разберутся только выбранные: упражнения по номерам вида 1.1 / 1.2 или Exercise N /
+          Упражнение N и ключи из конца книги.
         </p>
 
         {restored && (
@@ -320,6 +331,7 @@ function UploadPage() {
               setResult(null);
               setSelected([]);
               setError("");
+              setDiagnostics(null);
               setServerDown(false);
               lastAttempt.current = null;
               setStoredKey("");
@@ -367,6 +379,35 @@ function UploadPage() {
                   {busy ? "Повторяю…" : "Повторить"}
                 </button>
               )}
+            </div>
+          )}
+
+          {diagnostics && (error || (result && result.units.length === 0)) && (
+            <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[13px] leading-relaxed text-slate-700">
+              <p className="font-semibold text-slate-900">Что нашёл разбор</p>
+              <ul className="mt-2 space-y-1">
+                <li>
+                  Страниц с текстовым слоем: {diagnostics.textPages} из {diagnostics.totalPages}.
+                </li>
+                <li>
+                  Раздел ключей:{" "}
+                  {diagnostics.keySectionFound
+                    ? `найден${diagnostics.keySectionPage ? ` (стр. ${diagnostics.keySectionPage})` : ""}.`
+                    : "не найден."}
+                </li>
+                <li>
+                  Номера упражнений:{" "}
+                  {diagnostics.exerciseNumbers.length > 0
+                    ? diagnostics.exerciseNumbers.join(", ")
+                    : "не найдены."}
+                </li>
+                <li>
+                  Заголовки упражнений:{" "}
+                  {diagnostics.exerciseHeadings.length > 0
+                    ? diagnostics.exerciseHeadings.join("; ")
+                    : "не найдены."}
+                </li>
+              </ul>
             </div>
           )}
         </form>

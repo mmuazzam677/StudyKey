@@ -51,10 +51,23 @@ export type ParsedUnit = {
 /** Юнит из списка книги: номер и заголовок из оглавления (или из шапки страницы). */
 export type UnitListing = { number: number; title: string };
 
+export type BookDiagnostics = {
+  totalPages: number;
+  /** Сколько страниц содержат текстовый слой. */
+  textPages: number;
+  keySectionFound: boolean;
+  keySectionPage: number | null;
+  /** Номера найденных упражнений: «1.1», «Exercise 1», «Упражнение 1». */
+  exerciseNumbers: string[];
+  /** Заголовки найденных упражнений. */
+  exerciseHeadings: string[];
+};
+
 export type ScanResult = {
   pages: number;
   catalog: UnitListing[];
   warnings: string[];
+  diagnostics?: BookDiagnostics;
 };
 
 export type ParseResult = ScanResult & {
@@ -62,9 +75,67 @@ export type ParseResult = ScanResult & {
   skippedItems: number;
 };
 
-export class ParseError extends Error {}
+export class ParseError extends Error {
+  diagnostics?: BookDiagnostics;
 
-const KEY_UNIT_HEADING = /^UNIT\s+(\d{1,3})$/;
+  constructor(message: string, diagnostics?: BookDiagnostics) {
+    super(message);
+    this.name = "ParseError";
+    this.diagnostics = diagnostics;
+  }
+}
+
+/** Заголовок раздела ключей: Key, Answer key, Answers, Ключи, Ответы и их варианты. */
+const KEY_TITLE =
+  /^(?:(?:answer\s+)?key(?:\s+to\s+(?:the\s+)?exercises)?|answers?(?:\s+to\s+(?:the\s+)?exercises)?|ключи(?:\s+к\s+(?:всем\s+)?упражнениям)?|ответы(?:\s+к\s+(?:всем\s+)?упражнениям)?)$/i;
+const KEY_UNIT_HEADING_STRICT = /^UNIT\s+(\d{1,3})$/;
+const KEY_UNIT_HEADING = /^(?:unit|юнит)\s+(\d{1,3})(?:\s*[:.\-–—]\s*.*)?$/i;
+const NUMBERED_EXERCISE_HEADING = /^(\d{1,3})\.(\d{1,2})(?:\s+(.*))?$/;
+const NAMED_EXERCISE_HEADING =
+  /^(?:exercise|упражнение|ex\.?)\s*(\d{1,2})(?:\s*[:.\-–—)]\s*|\s+|$)(.*)$/i;
+
+type ExerciseHeading = {
+  kind: "numbered" | "named";
+  unit: number | null;
+  number: string;
+  label: string;
+  title: string;
+};
+
+function parseExerciseHeading(line: string): ExerciseHeading | null {
+  const numbered = NUMBERED_EXERCISE_HEADING.exec(line);
+  if (numbered) {
+    const unit = Number(numbered[1]);
+    if (!Number.isInteger(unit) || unit < 1 || unit > 400) return null;
+    const number = numbered[2];
+    return {
+      kind: "numbered",
+      unit,
+      number,
+      label: `${unit}.${number}`,
+      title: (numbered[3] ?? "").trim(),
+    };
+  }
+  const named = NAMED_EXERCISE_HEADING.exec(line);
+  if (named) {
+    const number = named[1];
+    const prefix = line.trim().split(/\s+/)[0] ?? "Exercise";
+    return {
+      kind: "named",
+      unit: null,
+      number,
+      label: `${prefix.replace(/[.:]$/, "")} ${number}`,
+      title: (named[2] ?? "").trim(),
+    };
+  }
+  return null;
+}
+
+function isKeyTitleLine(line: string): boolean {
+  const trimmed = line.replace(/[.:\-–—]+$/, "").trim();
+  if (!KEY_TITLE.test(trimmed)) return false;
+  return /^[A-ZА-ЯЁ]/.test(trimmed);
+}
 const PREPS = new Set([
   "to",
   "in",
@@ -226,8 +297,11 @@ function splitGap(
 }
 
 function hasExerciseHeading(page: string, unit: number): boolean {
-  const re = new RegExp(`^${unit}\\.\\d{1,2}\\s+\\S`);
-  return pageLines(page).some((line) => re.test(line));
+  return pageLines(page).some((line) => {
+    const heading = parseExerciseHeading(line);
+    if (!heading) return false;
+    return heading.kind === "numbered" ? heading.unit === unit : true;
+  });
 }
 
 /**
@@ -265,18 +339,28 @@ function findUnitsSectionEnd(pages: string[]): number {
 
 /**
  * Страницы упражнений по юнитам: страница относится к юниту N, если на ней есть
- * заголовки вида «N.1», «N.2» … Это надёжнее шапки: шапка бывает свёрстана
- * как угодно, а номера упражнений всегда на своих местах.
+ * заголовки вида «N.1», «N.2» … или «Exercise 1» / «Упражнение 1» в юните N.
+ * Для заголовков без номера юнита берём номер из шапки страницы или предыдущей
+ * страницы книги.
  */
 function indexExercisePages(pages: string[], sectionEnd: number): Map<number, number[]> {
-  const heading = /^(\d{1,3})\.(\d{1,2})\s+\S/;
   const byUnit = new Map<number, number[]>();
-  for (let i = 0; i < Math.min(sectionEnd, pages.length); i++) {
+  let currentUnit: number | null = null;
+  const limit = Math.min(sectionEnd, pages.length);
+  for (let i = 0; i < limit; i++) {
+    const headerUnit = headerUnitNumber(pages[i]);
+    if (headerUnit !== null) currentUnit = headerUnit;
     for (const line of pageLines(pages[i])) {
-      const match = heading.exec(line);
-      if (!match) continue;
-      const unit = Number(match[1]);
-      if (!Number.isInteger(unit) || unit < 1 || unit > 400) continue;
+      const heading = parseExerciseHeading(line);
+      if (!heading) continue;
+      let unit: number | null;
+      if (heading.kind === "numbered") {
+        unit = heading.unit;
+        if (unit !== null) currentUnit = unit;
+      } else {
+        unit = headerUnit ?? currentUnit;
+      }
+      if (unit === null || unit < 1 || unit > 400) continue;
       const list = byUnit.get(unit) ?? [];
       if (list.at(-1) !== i) list.push(i);
       byUnit.set(unit, list);
@@ -297,14 +381,55 @@ function findUnitPage(pages: string[], unit: number, exercisePages: number[]): n
   return -1;
 }
 
-function findKeySectionStart(pages: string[]): number {
-  for (let i = 0; i < pages.length; i++) {
-    if (pageLines(pages[i]).some((line) => KEY_UNIT_HEADING.test(line))) return i;
+function looksLikeKeyPage(page: string): boolean {
+  const lines = pageLines(page);
+  if (lines.some((line) => KEY_UNIT_HEADING.test(line) || KEY_UNIT_HEADING_STRICT.test(line))) {
+    return true;
   }
-  return -1;
+  if (lines.some((line) => parseExerciseHeading(line) !== null)) return true;
+  return lines.filter((line) => /^\d{1,2}[.)]?\s+\S/.test(line)).length >= 2;
 }
 
-type KeyBlock = Map<string, Map<string, string>>;
+function findKeySectionStart(pages: string[]): number {
+  let unitStart = -1;
+  for (let i = 0; i < pages.length; i++) {
+    if (pageLines(pages[i]).some((line) => KEY_UNIT_HEADING_STRICT.test(line))) {
+      unitStart = i;
+      break;
+    }
+  }
+
+  let titleStart = -1;
+  const minIndex = pages.length > 30 ? 5 : 0;
+  for (let i = minIndex; i < pages.length; i++) {
+    if (isContentsPage(pages[i])) continue;
+    if (!pageLines(pages[i]).some(isKeyTitleLine)) continue;
+    if (!looksLikeKeyPage(pages[i]) && !(pages[i + 1] && looksLikeKeyPage(pages[i + 1]))) {
+      continue;
+    }
+    titleStart = i;
+    break;
+  }
+
+  if (unitStart >= 0 && titleStart >= 0) return Math.min(unitStart, titleStart);
+  return unitStart >= 0 ? unitStart : titleStart;
+}
+
+type ExerciseKeys = { byNumber: Map<string, string>; ordered: string[] };
+type KeyBlock = Map<string, ExerciseKeys>;
+
+/** Строка ключа без номера: полное предложение-ответ, а не пометка вроде «Example answers:». */
+function looksLikeOrderedAnswer(line: string): boolean {
+  const text = line.trim();
+  if (!text || /[:;]$/.test(text)) return false;
+  if (/^(?:example|пример|образец|note|примечание)\b/i.test(text)) return false;
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  return /[A-Za-zА-Яа-яЁё]{2}/.test(text);
+}
+
+/** Пометка диапазона в ключе («2–6», «2–5 I like cats.») — ответы свободные, не по пунктам. */
+const KEY_RANGE_MARKER = /^(?:[•\-–—]\s*)?\d{1,2}\s*[–—\-]\s*\d{1,2}\b/;
 
 function parseKeyBlock(pages: string[], keyStart: number, unit: number): KeyBlock | null {
   const lines = pages
@@ -313,36 +438,117 @@ function parseKeyBlock(pages: string[], keyStart: number, unit: number): KeyBloc
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
 
-  const from = lines.findIndex((line) => line === `UNIT ${unit}`);
-  if (from < 0) return null;
-
-  let to = lines.findIndex((line, i) => i > from && KEY_UNIT_HEADING.test(line));
-  if (to < 0) to = lines.length;
+  const hasUnitHeadings = lines.some((line) => KEY_UNIT_HEADING.test(line));
+  let from = 0;
+  let to = lines.length;
+  if (hasUnitHeadings) {
+    const unitIndex = lines.findIndex((line) => {
+      const match = KEY_UNIT_HEADING.exec(line);
+      return match !== null && Number(match[1]) === unit;
+    });
+    if (unitIndex < 0) return null;
+    from = unitIndex;
+    const next = lines.findIndex((line, i) => i > unitIndex && KEY_UNIT_HEADING.test(line));
+    if (next >= 0) to = next;
+  }
 
   const byExercise: KeyBlock = new Map();
-  let current: Map<string, string> | null = null;
+  let current: ExerciseKeys | null = null;
   let lastNumber: string | null = null;
+  let mode: "none" | "numbered" | "ordered" = "none";
+  let orderedAllowed = true;
 
-  for (const line of lines.slice(from + 1, to)) {
-    const exerciseHeading = new RegExp(`^${unit}\\.(\\d{1,2})$`).exec(line);
+  for (const line of lines.slice(hasUnitHeadings ? from + 1 : 0, to)) {
+    if (isKeyTitleLine(line)) continue;
+    const exerciseHeading = parseExerciseHeading(line);
     if (exerciseHeading) {
-      current = new Map();
-      byExercise.set(exerciseHeading[1], current);
+      if (exerciseHeading.kind === "numbered" && exerciseHeading.unit !== unit) continue;
+      current = { byNumber: new Map(), ordered: [] };
+      byExercise.set(exerciseHeading.number, current);
       lastNumber = null;
+      mode = "none";
+      orderedAllowed = true;
       continue;
     }
+    if (!current) continue;
+    if (KEY_RANGE_MARKER.test(line)) {
+      orderedAllowed = false;
+      current.ordered.length = 0;
+      continue;
+    }
+
     const answer = /^(\d{1,2})[.)]?\s+(.+)$/.exec(line);
-    if (current && answer) {
-      current.set(answer[1], answer[2].trim());
+    if (answer) {
+      current.byNumber.set(answer[1], answer[2].trim());
       lastNumber = answer[1];
+      mode = "numbered";
       continue;
     }
+
     // Перенос строки внутри ответа ключа.
-    if (current && lastNumber) {
-      current.set(lastNumber, `${current.get(lastNumber) ?? ""} ${line}`.trim());
+    if (mode === "numbered" && lastNumber) {
+      current.byNumber.set(lastNumber, `${current.byNumber.get(lastNumber) ?? ""} ${line}`.trim());
+      continue;
+    }
+
+    // Ключ без номеров — полными предложениями, по одному на строку.
+    if (mode === "ordered") {
+      if (!orderedAllowed) continue;
+      const previous = current.ordered[current.ordered.length - 1];
+      if (previous !== undefined && /^[a-zа-яё]/.test(line) && !/[.!?]$/.test(previous)) {
+        current.ordered[current.ordered.length - 1] = `${previous} ${line}`.trim();
+      } else if (looksLikeOrderedAnswer(line)) {
+        current.ordered.push(line);
+      }
+      continue;
+    }
+    if (orderedAllowed && looksLikeOrderedAnswer(line)) {
+      mode = "ordered";
+      current.ordered.push(line);
     }
   }
   return byExercise;
+}
+
+function countTextPages(pages: string[]): number {
+  return pages.filter((page) => page.trim().length > 0).length;
+}
+
+function collectExerciseInfo(
+  pages: string[],
+  end: number,
+): { exerciseNumbers: string[]; exerciseHeadings: string[] } {
+  const numbers = new Set<string>();
+  const headings = new Set<string>();
+  const limit = Math.min(Math.max(0, end), pages.length);
+  for (let i = 0; i < limit; i++) {
+    for (const line of pageLines(pages[i])) {
+      const heading = parseExerciseHeading(line);
+      if (!heading) continue;
+      numbers.add(heading.label);
+      if (heading.title) headings.add(heading.title);
+    }
+  }
+  return {
+    exerciseNumbers: [...numbers].slice(0, 80),
+    exerciseHeadings: [...headings].slice(0, 40),
+  };
+}
+
+function buildDiagnostics(
+  pages: string[],
+  totalPages: number,
+  keyStart: number,
+): BookDiagnostics {
+  const sectionEnd = findUnitsSectionEnd(pages);
+  const end = keyStart >= 0 ? Math.min(keyStart, sectionEnd) : sectionEnd;
+  return {
+    totalPages,
+    textPages: countTextPages(pages),
+    keySectionFound: keyStart >= 0,
+    keySectionPage: keyStart >= 0 ? keyStart + 1 : null,
+    ...collectExerciseInfo(pages, end),
+  };
 }
 
 type RawExercise = { number: string; title: string; lines: string[] };
@@ -416,20 +622,40 @@ function combineSlots(slots: string[][]): string[] {
 }
 
 function splitExercises(pages: string[], unit: number): RawExercise[] {
-  const heading = new RegExp(`^${unit}\\.(\\d{1,2})\\s+(.+)$`);
   const blocks: RawExercise[] = [];
   for (const page of pages) {
     for (const line of pageLines(page)) {
       if (isPageFurniture(line)) continue;
-      const match = heading.exec(line);
-      if (match) {
-        blocks.push({ number: match[1], title: match[2].trim(), lines: [] });
+      const heading = parseExerciseHeading(line);
+      if (heading) {
+        if (heading.kind === "numbered" && heading.unit !== unit) continue;
+        blocks.push({ number: heading.number, title: heading.title, lines: [] });
         continue;
       }
       blocks.at(-1)?.lines.push(line);
     }
   }
   return blocks;
+}
+
+/** Ключ к пункту: по номеру, а для ключей полными предложениями — по порядку. */
+function keyForItem(
+  keys: ExerciseKeys | undefined,
+  rawItems: { number: string }[],
+  index: number,
+): string | undefined {
+  if (!keys) return undefined;
+  const raw = rawItems[index];
+  const direct = keys.byNumber.get(raw.number);
+  if (direct !== undefined) return direct;
+  if (keys.ordered.length === 0) return undefined;
+  let orderedIndex: number;
+  if (keys.ordered.length === rawItems.length) orderedIndex = index;
+  else if (keys.ordered.length === rawItems.length - 1) orderedIndex = index - 1;
+  else orderedIndex = Number(raw.number) - 1;
+  return orderedIndex >= 0 && orderedIndex < keys.ordered.length
+    ? keys.ordered[orderedIndex]
+    : undefined;
 }
 
 function looksLikeWordBank(line: string): boolean {
@@ -441,7 +667,7 @@ function looksLikeWordBank(line: string): boolean {
 function parseExerciseBlock(
   block: RawExercise,
   unit: number,
-  keys: Map<string, string> | undefined,
+  keys: ExerciseKeys | undefined,
 ): { exercise: ParsedExercise; skipped: number } {
   const letterLine = /^([a-h])\s+(.+)$/;
 
@@ -513,8 +739,9 @@ function parseExerciseBlock(
   const items: ParsedItem[] = [];
   let skipped = 0;
 
-  for (const raw of rawItems) {
-    const keyAnswer = keys?.get(raw.number);
+  for (let rawIndex = 0; rawIndex < rawItems.length; rawIndex++) {
+    const raw = rawItems[rawIndex];
+    const keyAnswer = keyForItem(keys, rawItems, rawIndex);
     if (!keyAnswer) {
       // Пункт без ключа — это пример с готовым ответом в книге.
       continue;
@@ -627,7 +854,7 @@ function headerTitle(lines: string[], unitIndex: number): string {
 const TOC_ENTRY = /^(\d{1,3})\s+(\S.{0,140})$/;
 
 function isContentsPage(page: string): boolean {
-  return /^contents$/i.test(pageLines(page)[0] ?? "");
+  return /^(?:contents|содержание|оглавление)$/i.test(pageLines(page)[0] ?? "");
 }
 
 /**
@@ -661,17 +888,25 @@ export function listUnits(pages: string[]): UnitListing[] {
   if (found.size === 0) {
     for (let i = 0; i < pages.length; i++) {
       const lines = pageLines(pages[i]);
-      for (let k = 0; k < Math.min(6, lines.length - 1); k++) {
-        if (!/^unit$/i.test(lines[k])) continue;
-        const number = Number(lines[k + 1]);
-        if (!Number.isInteger(number) || number < 1 || number > 400) continue;
+      for (let k = 0; k < Math.min(6, lines.length); k++) {
+        let number: number | null = null;
+        let title = "";
+        const inline = /^unit\s+(\d{1,3})(?:\s*[:.\-–—]\s*|\s+)?(.*)$/i.exec(lines[k]);
+        if (inline) {
+          number = Number(inline[1]);
+          title = inline[2].trim();
+        } else if (/^unit$/i.test(lines[k]) && lines[k + 1]) {
+          const next = /^(\d{1,3})(?:\s|$)/.exec(lines[k + 1]);
+          if (next) number = Number(next[1]);
+        }
+        if (number === null || !Number.isInteger(number) || number < 1 || number > 400) continue;
         if (found.has(number)) continue;
-        // Настоящий юнит — тот, рядом с которым есть упражнения «N.1», «N.2» …
+        // Настоящий юнит — тот, рядом с которым есть упражнения «N.1» или «Exercise 1».
         const hasExercises = pages
           .slice(i, i + 4)
           .some((page) => page !== undefined && hasExerciseHeading(page, number));
         if (!hasExercises) continue;
-        found.set(number, headerTitle(lines, k));
+        found.set(number, title || headerTitle(lines, k));
       }
     }
   }
@@ -700,6 +935,7 @@ async function readPages(data: Uint8Array): Promise<{ pages: string[]; totalPage
   if (textLength < 500) {
     throw new ParseError(
       "В PDF нет текстового слоя — похоже, это сканы страниц. Такой файл пока не разбирается.",
+      buildDiagnostics(pages, totalPages, -1),
     );
   }
 
@@ -710,9 +946,11 @@ async function prepare(data: Uint8Array) {
   const { pages, totalPages } = await readPages(data);
 
   const keyStart = findKeySectionStart(pages);
+  const diagnostics = buildDiagnostics(pages, totalPages, keyStart);
   if (keyStart < 0) {
     throw new ParseError(
-      "Не нашёл раздел ключей в конце книги (страницы с заголовками вида «UNIT 1»). Без ключей проверять ответы не по чему.",
+      "Не нашёл раздел ключей в конце книги (заголовки «Key», «Answer key», «Answers», «Ключи», «Ответы» или «UNIT 1»). Без ключей проверять ответы не по чему.",
+      diagnostics,
     );
   }
 
@@ -723,23 +961,25 @@ async function prepare(data: Uint8Array) {
     keyStart,
     catalog: listUnits(pages),
     exercisePages: indexExercisePages(pages, Math.min(sectionEnd, keyStart)),
+    diagnostics,
   };
 }
 
 /** Первый шаг: прочитать книгу и отдать список всех её юнитов. */
 export async function scanBook(data: Uint8Array): Promise<ScanResult> {
-  const { totalPages, catalog } = await prepare(data);
+  const { totalPages, catalog, diagnostics } = await prepare(data);
   if (catalog.length === 0) {
     throw new ParseError(
       "Не нашёл в книге ни оглавления, ни заголовков «Unit N» — список юнитов построить не из чего.",
+      diagnostics,
     );
   }
-  return { pages: totalPages, catalog, warnings: [] };
+  return { pages: totalPages, catalog, warnings: [], diagnostics };
 }
 
 /** Второй шаг: разобрать только выбранные юниты. */
 export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promise<ParseResult> {
-  const { pages, totalPages, keyStart, catalog, exercisePages } = await prepare(data);
+  const { pages, totalPages, keyStart, catalog, exercisePages, diagnostics } = await prepare(data);
   const titles = new Map(catalog.map((unit) => [unit.number, unit.title]));
 
   const warnings: string[] = [];
@@ -749,7 +989,9 @@ export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promis
   for (const unit of unitNumbers) {
     const pageIndexes = exercisePages.get(unit) ?? [];
     if (pageIndexes.length === 0) {
-      warnings.push(`Unit ${unit}: не нашёл страницу с упражнениями (заголовки вида ${unit}.1).`);
+      warnings.push(
+        `Unit ${unit}: не нашёл страницу с упражнениями (заголовки вида ${unit}.1, Exercise 1 или Упражнение 1).`,
+      );
       continue;
     }
 
@@ -781,12 +1023,12 @@ export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promis
   }
 
   if (units.length === 0 && warnings.length === 0) {
-    throw new ParseError("Не выбрано ни одного юнита для разбора.");
+    throw new ParseError("Не выбрано ни одного юнита для разбора.", diagnostics);
   }
 
   if (skippedItems > 0) {
     warnings.push(`Пропущено заданий с несколькими пропусками в одном пункте: ${skippedItems}.`);
   }
 
-  return { pages: totalPages, catalog, units, warnings, skippedItems };
+  return { pages: totalPages, catalog, units, warnings, skippedItems, diagnostics };
 }
