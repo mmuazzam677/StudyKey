@@ -1,0 +1,64 @@
+{
+  "id": "sample-unit-1",
+  "title": "Unit 1 — Everyday English",
+  "subtitle": "Vocabulary · choosing the right word",
+  "instructions": "Choose the option that fits the sentence. Each answer is checked as soon as you click it.",
+  "questions": [
+    {
+      "id": "q1",
+      "prompt": "We were late for the film because we couldn't find a ___ near the cinema.",
+      "options": ["parking space", "parking ticket", "parking meter", "parking light"],
+      "answer": 0,
+      "explanation": "A «parking space» is the place where you leave a car. The other options are things, not places."
+    },
+    {
+      "id": "q2",
+      "prompt": "She ___ her keys on the kitchen table and forgot them.",
+      "options": ["laid", "lay", "lied", "lain"],
+      "answer": 0,
+      "explanation": "«Lay» (laid, laid) takes an object: she laid her keys somewhere."
+    },
+    {
+      "id": "q3",
+      "prompt": "It's been raining all morning, so the ground is very ___.",
+      "options": ["muddy", "misty", "cloudy", "windy"],
+      "answer": 0,
+      "explanation": "Rain makes the ground muddy. The other words describe the weather or the sky."
+    },
+    {
+      "id": "q4",
+      "prompt": "Could you ___ the volume? The neighbours can hear the music.",
+      "options": ["turn down", "turn up", "turn over", "turn off"],
+      "answer": 0,
+      "explanation": "«Turn down» means to make quieter. «Turn up» would make it louder."
+    },
+    {
+      "id": "q5",
+      "prompt": "He is very ___ : he always arrives five minutes before the meeting.",
+      "options": ["punctual", "careful", "generous", "patient"],
+      "answer": 0,
+      "explanation": "Someone who is never late is punctual."
+    },
+    {
+      "id": "q6",
+      "prompt": "I'd rather ___ at home tonight than go out in the rain.",
+      "options": ["stay", "staying", "to stay", "stayed"],
+      "answer": 0,
+      "explanation": "After «would rather» we use the bare infinitive: I'd rather stay."
+    },
+    {
+      "id": "q7",
+      "prompt": "The restaurant was fully booked, so we ___ a table for the next evening.",
+      "options": ["reserved", "preserved", "conserved", "deserved"],
+      "answer": 0,
+      "explanation": "You reserve a table. The other verbs have different meanings."
+    },
+    {
+      "id": "q8",
+      "prompt": "I need to ___ some money from the bank before we go shopping.",
+      "options": ["withdraw", "subtract", "extract", "remove"],
+      "answer": 0,
+      "explanation": "You withdraw money from a bank or an ATM."
+    }
+  ]
+}

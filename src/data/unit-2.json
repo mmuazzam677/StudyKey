@@ -1,0 +1,189 @@
+{
+  "id": "unit-2",
+  "title": "Unit 2 · Present Simple",
+  "subtitle": "Daily routines, third person -s, negatives. Собственные примеры в формате книги.",
+  "instructions": "Впишите ответ в поле и нажмите «Проверить». Регистр, точки и апострофы не важны: does not = doesn't = doesnt. После проверки рядом появится правильный вариант.",
+  "exercises": [
+    {
+      "id": "ex-2-1",
+      "number": "2.1",
+      "title": "Word bank",
+      "instruction": "Complete the sentences with words from the box.",
+      "wordBank": [
+        "clean the house",
+        "do homework",
+        "get up",
+        "go to bed",
+        "go to work",
+        "have breakfast",
+        "listen to music",
+        "take a shower",
+        "walk the dog",
+        "watch TV"
+      ],
+      "items": [
+        {
+          "id": "2.1.1",
+          "prompt": "I ___ at seven o'clock every morning.",
+          "keys": ["get up"],
+          "note": "get up — вставать"
+        },
+        {
+          "id": "2.1.2",
+          "prompt": "We ___ in the kitchen: eggs, toast and coffee.",
+          "keys": ["have breakfast"],
+          "note": "have breakfast — завтракать"
+        },
+        {
+          "id": "2.1.3",
+          "prompt": "My parents ___ by bus at half past eight.",
+          "keys": ["go to work"],
+          "note": "go to work — идти на работу"
+        },
+        {
+          "id": "2.1.4",
+          "prompt": "After dinner we ___ in the living room.",
+          "keys": ["watch TV"],
+          "note": "watch TV — смотреть телевизор"
+        },
+        {
+          "id": "2.1.5",
+          "prompt": "The children ___ after school, before dinner.",
+          "keys": ["do homework"],
+          "note": "do homework — делать домашнюю работу"
+        },
+        {
+          "id": "2.1.6",
+          "prompt": "My friends ___ in the car on the way to the sea.",
+          "keys": ["listen to music"],
+          "note": "listen to music — слушать музыку"
+        },
+        {
+          "id": "2.1.7",
+          "prompt": "On Saturdays we ___ together: all the rooms, all the windows.",
+          "keys": ["clean the house"],
+          "note": "clean the house — убирать дом"
+        },
+        {
+          "id": "2.1.8",
+          "prompt": "I usually ___ before ten o'clock, because I get up early.",
+          "keys": ["go to bed"],
+          "note": "go to bed — ложиться спать"
+        }
+      ]
+    },
+    {
+      "id": "ex-2-2",
+      "number": "2.2",
+      "title": "Verb forms",
+      "instruction": "Put the verb in brackets into the present simple.",
+      "items": [
+        {
+          "id": "2.2.1",
+          "prompt": "Emma ___ (go) to school by bike.",
+          "keys": ["goes"],
+          "note": "go → goes (he / she / it)"
+        },
+        {
+          "id": "2.2.2",
+          "prompt": "My parents ___ (drink) coffee every morning.",
+          "keys": ["drink"],
+          "note": "my parents = they → drink, без -s"
+        },
+        {
+          "id": "2.2.3",
+          "prompt": "Tom ___ (study) French at university.",
+          "keys": ["studies"],
+          "note": "study → studies (согласная + y)"
+        },
+        {
+          "id": "2.2.4",
+          "prompt": "Anna ___ (watch) films on Fridays.",
+          "keys": ["watches"],
+          "note": "watch → watches (после -ch добавляем -es)"
+        },
+        {
+          "id": "2.2.5",
+          "prompt": "My little brother ___ (cry) when he is tired.",
+          "keys": ["cries"],
+          "note": "cry → cries"
+        },
+        {
+          "id": "2.2.6",
+          "prompt": "They ___ (play) football in the park on Sundays.",
+          "keys": ["play"],
+          "note": "they → play"
+        },
+        {
+          "id": "2.2.7",
+          "prompt": "Mr Brown ___ (teach) history at our school.",
+          "keys": ["teaches"],
+          "note": "teach → teaches"
+        },
+        {
+          "id": "2.2.8",
+          "prompt": "I ___ (finish) work at six o'clock.",
+          "keys": ["finish"],
+          "note": "I → finish"
+        }
+      ]
+    },
+    {
+      "id": "ex-2-3",
+      "number": "2.3",
+      "title": "Negatives",
+      "instruction": "Complete the sentences with a negative from the box.",
+      "wordBank": ["aren't", "doesn't", "don't", "isn't", "not", "no"],
+      "items": [
+        {
+          "id": "2.3.1",
+          "prompt": "My sister ___ like fish.",
+          "keys": ["doesn't", "does not"],
+          "note": "my sister = she → doesn't"
+        },
+        {
+          "id": "2.3.2",
+          "prompt": "We ___ live in the city centre.",
+          "keys": ["don't", "do not"],
+          "note": "we → don't"
+        },
+        {
+          "id": "2.3.3",
+          "prompt": "It ___ very cold today.",
+          "keys": ["isn't", "is not"],
+          "note": "с прилагательным нужен be → isn't"
+        },
+        {
+          "id": "2.3.4",
+          "prompt": "My shoes ___ new — I bought them last year.",
+          "keys": ["aren't", "are not"],
+          "note": "shoes = they → aren't"
+        },
+        {
+          "id": "2.3.5",
+          "prompt": "I ___ understand this question.",
+          "keys": ["don't", "do not"],
+          "note": "i → don't"
+        },
+        {
+          "id": "2.3.6",
+          "prompt": "My dad ___ work on Sundays.",
+          "keys": ["doesn't", "does not"],
+          "note": "my dad = he → doesn't"
+        },
+        {
+          "id": "2.3.7",
+          "prompt": "The shops ___ open on Sunday.",
+          "keys": ["aren't", "are not"],
+          "note": "shops = they → aren't"
+        },
+        {
+          "id": "2.3.8",
+          "prompt": "This film ___ boring — it's really good!",
+          "keys": ["isn't", "is not"],
+          "note": "this film = it → isn't"
+        }
+      ]
+    }
+  ]
+}
