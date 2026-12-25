@@ -1,11 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import type { ParseResult, ScanResult } from "~/lib/parse-book";
+import type { BookDiagnostics, ParseResult, ScanResult } from "~/lib/parse-book";
 
 const MAX_BYTES = 30 * 1024 * 1024;
 
-function jsonError(message: string, status: number): Response {
-  return Response.json({ error: message }, { status });
+function jsonError(
+  message: string,
+  status: number,
+  diagnostics?: BookDiagnostics,
+): Response {
+  return Response.json({ error: message, diagnostics }, { status });
 }
 
 export const Route = createFileRoute("/api/parse-book")({
@@ -52,7 +56,9 @@ export const Route = createFileRoute("/api/parse-book")({
           const result: ParseResult = await parseBook(buffer, units);
           return Response.json(result);
         } catch (error) {
-          if (error instanceof ParseError) return jsonError(error.message, 422);
+          if (error instanceof ParseError) {
+            return jsonError(error.message, 422, error.diagnostics);
+          }
           return jsonError(
             `Не удалось разобрать PDF: ${error instanceof Error ? error.message : "неизвестная ошибка"}.`,
             500,
