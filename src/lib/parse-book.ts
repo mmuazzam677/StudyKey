@@ -225,6 +225,20 @@ function splitGap(
   prompt: string,
   answer: string,
 ): { before: string; after: string; kind: "gap" | "answer"; gapText: string } {
+  // Прочерк в предложении сам показывает место пропуска: «The cat ___ on the mat.»
+  const blank = /_{2,}/.exec(prompt);
+  if (blank) {
+    return {
+      before: prompt.slice(0, blank.index).trimEnd(),
+      after: prompt
+        .slice(blank.index + blank[0].length)
+        .trimStart()
+        .replace(/^[.?!]\s*/, ""),
+      kind: "gap",
+      gapText: answer,
+    };
+  }
+
   const cue = findCue(prompt);
   if (cue) {
     let after = prompt.slice(cue.end).trimStart();
@@ -343,14 +357,25 @@ function findUnitsSectionEnd(pages: string[]): number {
  * Для заголовков без номера юнита берём номер из шапки страницы или предыдущей
  * страницы книги.
  */
-function indexExercisePages(pages: string[], sectionEnd: number): Map<number, number[]> {
+function indexExercisePages(
+  pages: string[],
+  sectionEnd: number,
+  keyStart: number,
+): Map<number, number[]> {
   const byUnit = new Map<number, number[]>();
   let currentUnit: number | null = null;
-  const limit = Math.min(sectionEnd, pages.length);
+  const limit = Math.min(sectionEnd, keyStart >= 0 ? keyStart + 1 : pages.length, pages.length);
   for (let i = 0; i < limit; i++) {
-    const headerUnit = headerUnitNumber(pages[i]);
+    if (keyStart >= 0 && i > keyStart) break;
+    let lines = pageLines(pages[i]);
+    // Страница, с которой начинается раздел ключей: упражнения на ней только до заголовка ключей.
+    if (i === keyStart) {
+      const cut = lines.findIndex(isKeyTitleLine);
+      lines = cut >= 0 ? lines.slice(0, cut) : [];
+    }
+    const headerUnit = headerUnitNumber(lines.join("\n"));
     if (headerUnit !== null) currentUnit = headerUnit;
-    for (const line of pageLines(pages[i])) {
+    for (const line of lines) {
       const heading = parseExerciseHeading(line);
       if (!heading) continue;
       let unit: number | null;
@@ -358,9 +383,10 @@ function indexExercisePages(pages: string[], sectionEnd: number): Map<number, nu
         unit = heading.unit;
         if (unit !== null) currentUnit = unit;
       } else {
-        unit = headerUnit ?? currentUnit;
+        // Книга без юнитов: «Exercise 1», «Упражнение 1» само по себе юнит.
+        unit = headerUnit ?? currentUnit ?? Number(heading.number);
       }
-      if (unit === null || unit < 1 || unit > 400) continue;
+      if (unit === null || !Number.isInteger(unit) || unit < 1 || unit > 400) continue;
       const list = byUnit.get(unit) ?? [];
       if (list.at(-1) !== i) list.push(i);
       byUnit.set(unit, list);
@@ -391,9 +417,11 @@ function looksLikeKeyPage(page: string): boolean {
 }
 
 function findKeySectionStart(pages: string[]): number {
+  // Ключи без заголовка «Key»: раздел начинается с «UNIT 1» в конце книги.
+  // Ищем с конца, чтобы не принять за ключи шапку «UNIT 1» из упражнений.
   let unitStart = -1;
-  for (let i = 0; i < pages.length; i++) {
-    if (pageLines(pages[i]).some((line) => KEY_UNIT_HEADING_STRICT.test(line))) {
+  for (let i = pages.length - 1; i >= 0; i--) {
+    if (pageLines(pages[i]).some((line) => /^UNIT\s+1$/.test(line))) {
       unitStart = i;
       break;
     }
@@ -430,6 +458,18 @@ function looksLikeOrderedAnswer(line: string): boolean {
 
 /** Пометка диапазона в ключе («2–6», «2–5 I like cats.») — ответы свободные, не по пунктам. */
 const KEY_RANGE_MARKER = /^(?:[•\-–—]\s*)?\d{1,2}\s*[–—\-]\s*\d{1,2}\b/;
+
+/** Ответы в одну строку после номера упражнения: «1 plays 2 lives 3 leaves». */
+function parseInlineAnswers(text: string): [string, string][] {
+  const answers: [string, string][] = [];
+  const pattern = /(?:^|\s)(\d{1,2})[.)]?\s+(.+?)(?=\s+\d{1,2}[.)]?\s+|$)/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text))) {
+    const value = match[2].trim();
+    if (value) answers.push([match[1], value]);
+  }
+  return answers;
+}
 
 function parseKeyBlock(pages: string[], keyStart: number, unit: number): KeyBlock | null {
   const lines = pages
@@ -468,6 +508,16 @@ function parseKeyBlock(pages: string[], keyStart: number, unit: number): KeyBloc
       lastNumber = null;
       mode = "none";
       orderedAllowed = true;
+      if (exerciseHeading.title) {
+        const inline = parseInlineAnswers(exerciseHeading.title);
+        if (inline.length > 0) {
+          for (const [number, value] of inline) {
+            current.byNumber.set(number, value);
+            lastNumber = number;
+          }
+          mode = "numbered";
+        }
+      }
       continue;
     }
     if (!current) continue;
@@ -517,12 +567,19 @@ function countTextPages(pages: string[]): number {
 function collectExerciseInfo(
   pages: string[],
   end: number,
+  keyStart: number,
 ): { exerciseNumbers: string[]; exerciseHeadings: string[] } {
   const numbers = new Set<string>();
   const headings = new Set<string>();
   const limit = Math.min(Math.max(0, end), pages.length);
   for (let i = 0; i < limit; i++) {
-    for (const line of pageLines(pages[i])) {
+    if (keyStart >= 0 && i > keyStart) break;
+    let lines = pageLines(pages[i]);
+    if (i === keyStart) {
+      const cut = lines.findIndex(isKeyTitleLine);
+      lines = cut >= 0 ? lines.slice(0, cut) : [];
+    }
+    for (const line of lines) {
       const heading = parseExerciseHeading(line);
       if (!heading) continue;
       numbers.add(heading.label);
@@ -541,13 +598,13 @@ function buildDiagnostics(
   keyStart: number,
 ): BookDiagnostics {
   const sectionEnd = findUnitsSectionEnd(pages);
-  const end = keyStart >= 0 ? Math.min(keyStart, sectionEnd) : sectionEnd;
+  const end = keyStart >= 0 ? Math.min(keyStart + 1, sectionEnd) : sectionEnd;
   return {
     totalPages,
     textPages: countTextPages(pages),
     keySectionFound: keyStart >= 0,
     keySectionPage: keyStart >= 0 ? keyStart + 1 : null,
-    ...collectExerciseInfo(pages, end),
+    ...collectExerciseInfo(pages, end, keyStart),
   };
 }
 
@@ -911,6 +968,25 @@ export function listUnits(pages: string[]): UnitListing[] {
     }
   }
 
+  // Книга без «Unit N»: юнит — это само упражнение «1.1» или «Exercise 1».
+  if (found.size === 0) {
+    let stopped = false;
+    for (let i = 0; i < pages.length && !stopped; i++) {
+      for (const line of pageLines(pages[i])) {
+        if (isKeyTitleLine(line)) {
+          stopped = true;
+          break;
+        }
+        const heading = parseExerciseHeading(line);
+        if (!heading) continue;
+        const number = heading.kind === "numbered" ? heading.unit : Number(heading.number);
+        if (!Number.isInteger(number) || number < 1 || number > 400) continue;
+        if (found.has(number)) continue;
+        found.set(number, heading.title || heading.label);
+      }
+    }
+  }
+
   return [...found.entries()]
     .map(([number, title]) => ({ number, title }))
     .sort((a, b) => a.number - b.number);
@@ -931,8 +1007,12 @@ async function readPages(data: Uint8Array): Promise<{ pages: string[]; totalPage
     );
   }
 
-  const textLength = pages.reduce((sum, page) => sum + page.trim().length, 0);
-  if (textLength < 500) {
+  // Текстовый слой есть, если в PDF извлеклись настоящие слова, а не пара цифр.
+  const letters = pages.reduce(
+    (sum, page) => sum + (page.match(/[A-Za-z\u0400-\u04FF\u00C0-\u024F]/g)?.length ?? 0),
+    0,
+  );
+  if (letters < 20) {
     throw new ParseError(
       "В PDF нет текстового слоя — похоже, это сканы страниц. Такой файл пока не разбирается.",
       buildDiagnostics(pages, totalPages, -1),
@@ -947,6 +1027,12 @@ async function prepare(data: Uint8Array) {
 
   const keyStart = findKeySectionStart(pages);
   const diagnostics = buildDiagnostics(pages, totalPages, keyStart);
+  if (diagnostics.exerciseNumbers.length === 0) {
+    throw new ParseError(
+      "В PDF есть текст, но не нашлось ни одного упражнения — искал заголовки вида «1.1», «Exercise 1» или «Упражнение 1».",
+      diagnostics,
+    );
+  }
   if (keyStart < 0) {
     throw new ParseError(
       "Не нашёл раздел ключей в конце книги (заголовки «Key», «Answer key», «Answers», «Ключи», «Ответы» или «UNIT 1»). Без ключей проверять ответы не по чему.",
@@ -955,12 +1041,17 @@ async function prepare(data: Uint8Array) {
   }
 
   const sectionEnd = findUnitsSectionEnd(pages);
+  // Книга без юнитов: упражнения «Exercise 1» / «1.1» — сами по себе юниты.
+  const namedOnly = !pages
+    .slice(0, keyStart + 1)
+    .some((page) => pageLines(page).some((line) => parseExerciseHeading(line)?.kind === "numbered"));
   return {
     pages,
     totalPages,
     keyStart,
+    namedOnly,
     catalog: listUnits(pages),
-    exercisePages: indexExercisePages(pages, Math.min(sectionEnd, keyStart)),
+    exercisePages: indexExercisePages(pages, sectionEnd, keyStart),
     diagnostics,
   };
 }
@@ -970,16 +1061,25 @@ export async function scanBook(data: Uint8Array): Promise<ScanResult> {
   const { totalPages, catalog, diagnostics } = await prepare(data);
   if (catalog.length === 0) {
     throw new ParseError(
-      "Не нашёл в книге ни оглавления, ни заголовков «Unit N» — список юнитов построить не из чего.",
+      "Не нашёл в книге ни оглавления, ни заголовков «Unit N», ни упражнений — список юнитов построить не из чего.",
       diagnostics,
     );
   }
   return { pages: totalPages, catalog, warnings: [], diagnostics };
 }
 
+/** Текст страницы для разбора упражнений: на странице с ключами — только часть до заголовка ключей. */
+function exercisePageText(pages: string[], index: number, keyStart: number): string {
+  if (index !== keyStart) return pages[index];
+  const lines = pageLines(pages[index]);
+  const cut = lines.findIndex(isKeyTitleLine);
+  return cut >= 0 ? lines.slice(0, cut).join("\n") : "";
+}
+
 /** Второй шаг: разобрать только выбранные юниты. */
 export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promise<ParseResult> {
-  const { pages, totalPages, keyStart, catalog, exercisePages, diagnostics } = await prepare(data);
+  const { pages, totalPages, keyStart, namedOnly, catalog, exercisePages, diagnostics } =
+    await prepare(data);
   const titles = new Map(catalog.map((unit) => [unit.number, unit.title]));
 
   const warnings: string[] = [];
@@ -1002,8 +1102,11 @@ export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promis
     }
 
     const exercises: ParsedExercise[] = [];
-    const pagesOfUnit = pageIndexes.map((index) => pages[index]);
-    for (const block of splitExercises(pagesOfUnit, unit)) {
+    const pagesOfUnit = pageIndexes.map((index) => exercisePageText(pages, index, keyStart));
+    const blocks = splitExercises(pagesOfUnit, unit).filter(
+      (block) => !namedOnly || block.number === String(unit),
+    );
+    for (const block of blocks) {
       const parsed = parseExerciseBlock(block, unit, keys.get(block.number));
       skippedItems += parsed.skipped;
       if (parsed.exercise.items.length > 0) exercises.push(parsed.exercise);
