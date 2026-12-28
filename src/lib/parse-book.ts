@@ -11,6 +11,8 @@
  */
 import { extractText, getDocumentProxy } from "unpdf";
 
+import { ModelParseError, parseWithModel } from "./parse-with-model";
+
 export type ParsedOption = { label: string; text: string };
 
 export type ParsedItem = {
@@ -1022,9 +1024,7 @@ async function readPages(data: Uint8Array): Promise<{ pages: string[]; totalPage
   return { pages, totalPages };
 }
 
-async function prepare(data: Uint8Array) {
-  const { pages, totalPages } = await readPages(data);
-
+function prepareFromPages(pages: string[], totalPages: number) {
   const keyStart = findKeySectionStart(pages);
   const diagnostics = buildDiagnostics(pages, totalPages, keyStart);
   if (diagnostics.exerciseNumbers.length === 0) {
@@ -1056,16 +1056,114 @@ async function prepare(data: Uint8Array) {
   };
 }
 
-/** Первый шаг: прочитать книгу и отдать список всех её юнитов. */
-export async function scanBook(data: Uint8Array): Promise<ScanResult> {
-  const { totalPages, catalog, diagnostics } = await prepare(data);
-  if (catalog.length === 0) {
+/**
+ * Скрытый переключатель для теста: "model" — разбирать только моделью,
+ * не глядя на правила. По умолчанию "auto": сначала правила, модель — только
+ * если правила не нашли упражнений или ключей.
+ */
+export type ParseEngine = "auto" | "model";
+export type ParseOptions = { engine?: ParseEngine };
+
+function resolveEngine(options?: ParseOptions): ParseEngine {
+  return options?.engine === "model" ? "model" : "auto";
+}
+
+async function modelFallback(
+  pages: string[],
+  totalPages: number,
+  unitNumbers: number[],
+  diagnostics: BookDiagnostics,
+  rulesError: ParseError | null,
+  ruleWarnings: string[],
+): Promise<ParseResult> {
+  try {
+    const model = await parseWithModel(pages, unitNumbers);
+    if (model.units.length === 0) {
+      throw new ModelParseError("модель не нашла ни одного упражнения с ключами.");
+    }
+    const ruleCatalog = listUnits(pages);
+    const catalog =
+      ruleCatalog.length > 0
+        ? ruleCatalog
+        : model.units.map((unit) => ({ number: unit.number, title: unit.title }));
+    const warnings = [
+      ...ruleWarnings,
+      ...model.warnings,
+      "Книга разобрана моделью: правила не справились.",
+    ];
+    return {
+      pages: totalPages,
+      catalog,
+      units: model.units,
+      warnings,
+      skippedItems: model.skippedItems,
+      diagnostics,
+    };
+  } catch (error) {
+    const modelMessage =
+      error instanceof ModelParseError
+        ? error.message
+        : `неизвестная ошибка (${error instanceof Error ? error.message : "без описания"})`;
+    if (rulesError) {
+      throw new ParseError(
+        `${rulesError.message} Разбор моделью тоже не удался: ${modelMessage}`,
+        diagnostics,
+      );
+    }
     throw new ParseError(
-      "Не нашёл в книге ни оглавления, ни заголовков «Unit N», ни упражнений — список юнитов построить не из чего.",
+      `Не удалось разобрать книгу моделью: ${modelMessage}`,
       diagnostics,
     );
   }
-  return { pages: totalPages, catalog, warnings: [], diagnostics };
+}
+
+/** Первый шаг: прочитать книгу и отдать список всех её юнитов. */
+export async function scanBook(data: Uint8Array, options?: ParseOptions): Promise<ScanResult> {
+  const engine = resolveEngine(options);
+  const { pages, totalPages } = await readPages(data);
+  const diagnostics = buildDiagnostics(pages, totalPages, findKeySectionStart(pages));
+
+  let rulesError: ParseError | null = null;
+  if (engine === "auto") {
+    try {
+      const prepared = prepareFromPages(pages, totalPages);
+      if (prepared.catalog.length > 0) {
+        return { pages: totalPages, catalog: prepared.catalog, warnings: [], diagnostics };
+      }
+      rulesError = new ParseError(
+        "Не нашёл в книге ни оглавления, ни заголовков «Unit N», ни упражнений — список юнитов построить не из чего.",
+        diagnostics,
+      );
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+      rulesError = error;
+    }
+  }
+
+  try {
+    const model = await parseWithModel(pages, []);
+    if (model.units.length === 0) {
+      throw new ModelParseError("модель не нашла в книге ни одного упражнения с ключами.");
+    }
+    return {
+      pages: totalPages,
+      catalog: model.units.map((unit) => ({ number: unit.number, title: unit.title })),
+      warnings: ["Список юнитов построен моделью: правила не справились."],
+      diagnostics,
+    };
+  } catch (error) {
+    const modelMessage =
+      error instanceof ModelParseError
+        ? error.message
+        : `неизвестная ошибка (${error instanceof Error ? error.message : "без описания"})`;
+    if (rulesError) {
+      throw new ParseError(
+        `${rulesError.message} Разбор моделью тоже не удался: ${modelMessage}`,
+        diagnostics,
+      );
+    }
+    throw new ParseError(`Не удалось разобрать книгу моделью: ${modelMessage}`, diagnostics);
+  }
 }
 
 /** Текст страницы для разбора упражнений: на странице с ключами — только часть до заголовка ключей. */
@@ -1076,10 +1174,15 @@ function exercisePageText(pages: string[], index: number, keyStart: number): str
   return cut >= 0 ? lines.slice(0, cut).join("\n") : "";
 }
 
-/** Второй шаг: разобрать только выбранные юниты. */
-export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promise<ParseResult> {
-  const { pages, totalPages, keyStart, namedOnly, catalog, exercisePages, diagnostics } =
-    await prepare(data);
+function parseRules(
+  pages: string[],
+  totalPages: number,
+  unitNumbers: number[],
+): ParseResult {
+  const { keyStart, namedOnly, catalog, exercisePages, diagnostics } = prepareFromPages(
+    pages,
+    totalPages,
+  );
   const titles = new Map(catalog.map((unit) => [unit.number, unit.title]));
 
   const warnings: string[] = [];
@@ -1134,4 +1237,30 @@ export async function parseBook(data: Uint8Array, unitNumbers: number[]): Promis
   }
 
   return { pages: totalPages, catalog, units, warnings, skippedItems, diagnostics };
+}
+
+/** Второй шаг: разобрать только выбранные юниты. */
+export async function parseBook(
+  data: Uint8Array,
+  unitNumbers: number[],
+  options?: ParseOptions,
+): Promise<ParseResult> {
+  const engine = resolveEngine(options);
+  const { pages, totalPages } = await readPages(data);
+  const diagnostics = buildDiagnostics(pages, totalPages, findKeySectionStart(pages));
+
+  let rulesError: ParseError | null = null;
+  let ruleWarnings: string[] = [];
+  if (engine === "auto") {
+    try {
+      const rulesResult = parseRules(pages, totalPages, unitNumbers);
+      if (rulesResult.units.length > 0) return rulesResult;
+      ruleWarnings = rulesResult.warnings;
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+      rulesError = error;
+    }
+  }
+
+  return modelFallback(pages, totalPages, unitNumbers, diagnostics, rulesError, ruleWarnings);
 }

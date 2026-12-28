@@ -31,6 +31,11 @@ export const Route = createFileRoute("/api/parse-book")({
         }
 
         const mode = String(form.get("mode") ?? "parse");
+        // Скрытый переключатель для теста: engine=model разбирает книгу только моделью.
+        const engine =
+          String(form.get("engine") ?? process.env.STUDYKEY_PARSE_ENGINE ?? "auto") === "model"
+            ? "model"
+            : "auto";
         const units = [
           ...new Set(
             String(form.get("units") ?? "")
@@ -49,10 +54,10 @@ export const Route = createFileRoute("/api/parse-book")({
         try {
           const buffer = new Uint8Array(await file.arrayBuffer());
           if (mode === "scan") {
-            const scanned: ScanResult = await scanBook(buffer);
+            const scanned: ScanResult = await scanBook(buffer, { engine });
             return Response.json(scanned);
           }
-          const result: ParseResult = await parseBook(buffer, units);
+          const result: ParseResult = await parseBook(buffer, units, { engine });
           return Response.json(result);
         } catch (error) {
           if (error instanceof ParseError) {

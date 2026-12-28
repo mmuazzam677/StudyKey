@@ -48,7 +48,7 @@ function recentUnitIndex(
 
 const SERVER_UNAVAILABLE = "Сервер был недоступен. Попробуйте ещё раз.";
 /** Сколько ждём ответа сервера, прежде чем считать, что он недоступен. */
-const REQUEST_TIMEOUT_MS = 120_000;
+const REQUEST_TIMEOUT_MS = 240_000;
 
 /** Текст ошибки, когда сервер ответил не JSON: показываем настоящий код и ответ. */
 function describeHttpFailure(status: number, raw: string): string {
@@ -133,6 +133,10 @@ function UploadPage() {
     form.append("file", file);
     form.append("mode", mode);
     if (mode === "parse") form.append("units", unitsToParse.join(","));
+    // Скрытый переключатель для теста: ?engine=model разбирает книгу только моделью.
+    if (new URLSearchParams(window.location.search).get("engine") === "model") {
+      form.append("engine", "model");
+    }
 
     const failServer = (message = SERVER_UNAVAILABLE) => {
       setDiagnostics(null);
