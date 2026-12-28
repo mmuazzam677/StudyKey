@@ -9,6 +9,7 @@ import type {
   UnitListing,
 } from "~/lib/parse-book";
 import { isAnswerCorrect } from "~/lib/answers";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL, formatFileSize } from "~/lib/limits";
 import {
   bookKey,
   getBook,
@@ -48,6 +49,14 @@ function recentUnitIndex(
 const SERVER_UNAVAILABLE = "Сервер был недоступен. Попробуйте ещё раз.";
 /** Сколько ждём ответа сервера, прежде чем считать, что он недоступен. */
 const REQUEST_TIMEOUT_MS = 120_000;
+
+/** Текст ошибки, когда сервер ответил не JSON: показываем настоящий код и ответ. */
+function describeHttpFailure(status: number, raw: string): string {
+  const text = raw.trim().replace(/\s+/g, " ").slice(0, 200);
+  return text
+    ? `Сервер ответил ошибкой HTTP ${status}: ${text}`
+    : `Сервер ответил ошибкой HTTP ${status} без пояснения.`;
+}
 
 function UploadPage() {
   const [stage, setStage] = useState<"idle" | "scanning" | "choose" | "parsing" | "ready">("idle");
@@ -112,6 +121,12 @@ function UploadPage() {
     setDiagnostics(null);
     setServerDown(false);
     lastAttempt.current = { mode, units: unitsToParse };
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError(
+        `Файл «${file.name}» весит ${formatFileSize(file.size)} — больше ${MAX_UPLOAD_LABEL}. Такой PDF пока не разбираем.`,
+      );
+      return;
+    }
     setStage(mode === "scan" ? "scanning" : "parsing");
 
     const form = new FormData();
@@ -119,10 +134,10 @@ function UploadPage() {
     form.append("mode", mode);
     if (mode === "parse") form.append("units", unitsToParse.join(","));
 
-    const failServer = () => {
+    const failServer = (message = SERVER_UNAVAILABLE) => {
       setDiagnostics(null);
       setServerDown(true);
-      setError(SERVER_UNAVAILABLE);
+      setError(message);
       setStage(catalog.length > 0 ? (result ? "ready" : "choose") : "idle");
     };
 
@@ -138,9 +153,14 @@ function UploadPage() {
           signal: controller.signal,
         });
         raw = await response.text();
-      } catch {
+      } catch (caught) {
         // Сеть, обрыв или таймаут — сервер не ответил.
-        failServer();
+        const aborted = caught instanceof DOMException && caught.name === "AbortError";
+        failServer(
+          aborted
+            ? `Сервер не ответил за ${REQUEST_TIMEOUT_MS / 1000} секунд. Попробуйте ещё раз.`
+            : SERVER_UNAVAILABLE,
+        );
         return;
       } finally {
         window.clearTimeout(timer);
@@ -153,8 +173,8 @@ function UploadPage() {
         parsed = null;
       }
       if (!parsed || typeof parsed !== "object") {
-        // Не JSON, пустой или оборванный ответ (503/502, «Upstream unavailable»).
-        failServer();
+        // Не JSON, пустой или оборванный ответ — показываем настоящий HTTP-код и текст.
+        failServer(describeHttpFailure(response.status, raw));
         return;
       }
       const payload = parsed as ParseResult & {
@@ -165,9 +185,11 @@ function UploadPage() {
         const message = typeof payload.error === "string" ? payload.error.trim() : "";
         if (message && ![502, 503, 504].includes(response.status)) {
           setDiagnostics(payload.diagnostics ?? null);
-          throw new Error(message);
+          throw new Error(`${message} (HTTP ${response.status})`);
         }
-        failServer();
+        failServer(
+          message ? `${message} (HTTP ${response.status})` : describeHttpFailure(response.status, raw),
+        );
         return;
       }
       setDiagnostics(payload.diagnostics ?? null);
@@ -356,7 +378,7 @@ function UploadPage() {
             <span className="text-[13px] text-slate-500">
               {busy
                 ? "Это может занять до минуты: книга читается целиком."
-                : "PDF с текстовым слоем, до 30 МБ."}
+                : `PDF с текстовым слоем, до ${MAX_UPLOAD_LABEL}.`}
             </span>
           </div>
 

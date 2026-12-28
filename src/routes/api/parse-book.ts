@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from "~/lib/limits";
 import type { BookDiagnostics, ParseResult, ScanResult } from "~/lib/parse-book";
-
-const MAX_BYTES = 30 * 1024 * 1024;
 
 function jsonError(
   message: string,
@@ -27,8 +26,8 @@ export const Route = createFileRoute("/api/parse-book")({
         if (!(file instanceof File) || file.size === 0) {
           return jsonError("PDF не пришёл: выберите файл и попробуйте снова.", 400);
         }
-        if (file.size > MAX_BYTES) {
-          return jsonError("Файл больше 30 МБ — такой PDF пока не разбираем.", 413);
+        if (file.size > MAX_UPLOAD_BYTES) {
+          return jsonError(`Файл больше ${MAX_UPLOAD_LABEL} — такой PDF пока не разбираем.`, 413);
         }
 
         const mode = String(form.get("mode") ?? "parse");
